@@ -1,0 +1,13 @@
+# 回饋
+
+任務結束時對自有套件、全域技能、全域設定之調整與抽提提案,一條一列;只增不改,處置結果另記一列並寫明承接哪一列.
+
+| 日期 | 類別 | 對象 | 內容 | 依據 |
+|---|---|---|---|---|
+| 2026-12-03 | 自有套件 | w-dwdata-source | 已存之單位檔內容不合格(解壓失敗或 `checkStored` 不合)而本輪之來源無該單位之資料(無從重建)時,迴圈以空回應之記號覆寫該壞檔,原位元組不留,且結果只見 `missing`.建議:覆寫壞檔前先改名保留(如 `.bad`),或此情形不寫記號而列 `unrepaired` | 底層 `src/units.mjs` 第一段把內容不合之檔設 `body: null`(約 390 行)、第二段空回應且無舊資料即寫記號(約 644~662 行);審計 fg827 §3.3 第 3 點之 `unrepaired` |
+| 2026-12-03 | 自有套件 | w-dwdata-source | 來源要「本輪開始時之已存狀態」(已存有資料之月、已存之末日)只能以 `checkStored` 收到 `codes` 為 Set(第一段)之呼叫約定推得;契約只把 `codes` 之分段寫為效能之考量.建議:`env` 提供第一段之已存單位與其末鍵(或 `env.stored(key)`),或於契約明載第一段先於任何 `obtain`、`mergeBodies` 且只有第一段以 Set 呼叫為穩定之介面 | 本套件 `src/adapter.mjs` checkStored 之 `codes instanceof Set` 分支;底層 `sgud/rule/rulebook_contract.md` SRC-UNIT-2;變異 M15、M47 |
+| 2026-12-03 | 自有套件 | w-dwdata-source | 全史型來源每輪本就取得全史,要「範圍內全部之單位皆重取並依鍵核對」只能以 `refetchRecent: Number.MAX_SAFE_INTEGER` 達成;建議提供明確之設定(如 `settings.refetchAll`)或於 `rulebook_users.md` 全史型列明此作法 | 本套件 `src/fng.mjs` saveCore 之 `refetchRecent`;審計 fg827 §3.3 第 3 點 |
+| 2026-12-03 | 自有套件 | w-dwdata-source | 注入之 `timers` 經兩層 `takeTimers`(`runSave`/`runDownload` 一次、請求端 `readSettings` 再一次)後,節制之時基變為第一層之快照物件,故同一注入物之節制狀態不跨呼叫共用(每次執行各一份);真時鐘不受影響.建議 `takeTimers` 收到已取之快照時沿用其 `base` | 本套件 `test/api-fng.test.mjs` A4(以同一注入之時鐘相鄰兩次下載,第二次無 `wait` 事件;改用真時鐘後有);底層 `src/timers.mjs` takeTimers、`src/request.mjs` readSettings |
+| 2026-12-03 | 自有套件 | w-dwdata-source | `test/tools/` 可加一個「於第 n 個 `syncDone` 之回調內同步地 `stop()`」之輔助(各來源套件之同步測試皆需要):以輪詢看到 `syncDone` 後才 `stop()`,其間計時器可起新一輪,其請求與寫檔落入其後之測試 | 本套件 `test/api-fng.test.mjs` 之 `stopAt`;變異第 2 輪中 Y3、Y5、O6 於多項無關之變異下同時失敗 |
+| 2026-12-03 | 全域技能 | role-coder-for-test | §8(計時器相關之測試)可補:定時任務之測試於「完成事件」之回調內同步地停止(勿於輪詢看到事件後才停);以「略過/忙碌」事件為同步點時,另等被扣住之請求已到達(略過事件可早於請求之到達).兩者皆只在負載下(變異之跑器)現形,單獨連跑 20 次可全綠 | 本套件 Y1~Y3、Y5;變異第 2、3 輪之失敗訊息(`0 !== 1`) |
+| 2026-12-03 | 自有套件 | w-dwdata-source | 一請求多單位之來源,該請求失敗時 `failed` 每單位一筆且各帶同一 `attempts`(本套件 106 筆),使用端難以看出只是一個請求之失敗.建議:同一請求之失敗合併或於 `failed` 標記共用之請求 | 本套件 `test/api-fng.test.mjs` S10(`kind` 為 `invalidResponse`,`failed` 106 筆);底層 `src/units.mjs` 約 678~680 行 |

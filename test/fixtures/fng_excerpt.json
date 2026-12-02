@@ -1,0 +1,94 @@
+{
+	"name": "Fear and Greed Index",
+	"data": [
+		{
+			"value": "12",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1796169600",
+			"time_until_update": "37585"
+		},
+		{
+			"value": "12",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1796083200"
+		},
+		{
+			"value": "19",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1795996800"
+		},
+		{
+			"value": "11",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1795910400"
+		},
+		{
+			"value": "72",
+			"value_classification": "Greed",
+			"timestamp": "1730073600"
+		},
+		{
+			"value": "74",
+			"value_classification": "Greed",
+			"timestamp": "1729987200"
+		},
+		{
+			"value": "72",
+			"value_classification": "Greed",
+			"timestamp": "1729814400"
+		},
+		{
+			"value": "69",
+			"value_classification": "Greed",
+			"timestamp": "1729728000"
+		},
+		{
+			"value": "24",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1524009600"
+		},
+		{
+			"value": "26",
+			"value_classification": "Fear",
+			"timestamp": "1523923200"
+		},
+		{
+			"value": "23",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1523577600"
+		},
+		{
+			"value": "18",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1523491200"
+		},
+		{
+			"value": "11",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1517788800"
+		},
+		{
+			"value": "24",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1517702400"
+		},
+		{
+			"value": "40",
+			"value_classification": "Fear",
+			"timestamp": "1517616000"
+		},
+		{
+			"value": "15",
+			"value_classification": "Extreme Fear",
+			"timestamp": "1517529600"
+		},
+		{
+			"value": "30",
+			"value_classification": "Fear",
+			"timestamp": "1517443200"
+		}
+	],
+	"metadata": {
+		"error": null
+	}
+}
