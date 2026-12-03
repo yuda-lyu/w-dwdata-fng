@@ -90,7 +90,7 @@ alternative.me 之公開 API(不需金鑰),`GET https://api.alternative.me/fng/`
 | `downloadFng(dateStart, dateEnd, opt)` | 下載區間內之各列(`undefined` 與 `null` 為不設界;起日不設為 2018-02-01、迄日不設為 UTC 今日) | Promise:各列之陣列(區間內無資料為 `[]`);取得或檢核失敗為 `undefined`(不回傳部分) |
 | `saveFng(name, opt)` | 存檔:每 UTC 月一個單位,每次以全史逐日核對範圍內之全部之月 | Promise:結果物件(見下) |
 | `syncFng(name, opt)` | 每 `opt.timeSyncInterval` 毫秒存檔一輪;上一輪未結束時略過 | `{ run, stop }` |
-| `readFng(fdData, name, opt)` | 讀取已存之各列(不連網、不寫檔);`opt.dayStart`、`opt.dayEnd` 篩選 | Promise:各列之陣列;資料夾不存在為 `[]`;單位檔不合格時 reject `invalid data file: ... report[fng] unit[YYYY-MM]`(再存檔即補回) |
+| `readFng(fdData, name, opt)` | 讀取已存之各列(不連網、不寫檔);`opt.dayStart`、`opt.dayEnd` 篩選 | Promise:各列之陣列;資料夾不存在為 `[]`;單位檔不合格(含只有本體而無表頭之月)時 reject `invalid data file: ... report[fng] unit[YYYY-MM]`(再存檔即補回;來源已無該月之列者見〈Storage〉) |
 
 四者亦掛於 `WDwdataFng()` 回傳之物件。
 
@@ -104,17 +104,22 @@ alternative.me 之公開 API(不需金鑰),`GET https://api.alternative.me/fng/`
 | `added`、`changed` | `[{ source, report, unit, n }]`:各月新增之日數、被取代之日數(只有本輪開始時之已存末日且不早於 UTC 昨日者會被取代) |
 | `revised` | `[{ date, old: { value, classification }, new: { value, classification } }]`:已存之日於來源改值者(**保留已存之值**;每輪皆報;要改採新值者刪除該月之兩個單位檔後再存檔) |
 | `notInResponse` | `[{ source, report, unit, n }]`:已存而來源未再列出之日數(保留不刪;每輪皆報) |
-| `failed` | `[{ source, report, unit, kind, httpStatus, attempts }]`:失敗之月(`kind` 為請求之分類,或 `'invalid'`:該月之列不合格) |
+| `failed` | `[{ source, report, unit, kind, httpStatus, attempts, request }]`:失敗之月。`kind` 為請求之分類、`'invalid'`(該月之列全不合格)、`'unrepaired'`(不合格之已存檔而來源無該月之列,原檔保留)、`'saveError'`、`'readError'` 等;`request` 為所屬之請求於本次呼叫內之序號(全史請求失敗或由全史判定不合格之各月同號),非請求之失敗為 `null` |
 | `invalid` | `[{ unit, date, code, n }]`:不採之日(`code` 為 `'invalidRow'`:值、分類、時刻不合格;`'duplicateDate'`:同日兩列以上,該日全不採;`n` 為 1),或 `'unlocatedRow'`(時刻無法解析而無法歸月;`unit`、`date` 為 `null`、`n` 為列數);有任一者 `status` 為 `'failed'` |
 | `missing` | `[{ dataset, unit }]`:來源無資料之已過之月(寫記號,下次存檔仍重驗) |
 | `nSaved`、`nMarked`、`nSkipped`、`nUnchanged`、`nPending`、`first`、`last`、`kind`、`httpStatus`、`attempts`、`halted`、`haltedKeys`、`haltedSources`、`stopped`、`shrunk`、`unavailable`、`datasets`、`fd` | 同 w-dwdata-source 之 `runSave`(`fd` 含資料名稱之路徑、`haltedKeys` 為主機,勿整份印入紀錄) |
 
 ## Storage
-`<fdData>/<name>/alternativeme/fng/<YYYY>/<YYYY-MM>.body.gz` 與 `<YYYY-MM>.head.json`(月為 UTC 月;w-dwdata-source 之單位檔)。本體為該月之來源原列(`value`、`value_classification`、`timestamp` 三欄,依日期遞增之 JSON,gzip);表頭記來源代號、報表、月、端點、取得時刻、大小與 SHA-256。內容不變者不重寫。全史約 107 個月。
+`<fdData>/<name>/alternativeme/fng/<YYYY>/<YYYY-MM>.body.gz` 與 `<YYYY-MM>.head.json`(月為 UTC 月;w-dwdata-source 之單位檔)。本體為該月之來源原列(`value`、`value_classification`、`timestamp` 三欄,依日期遞增之 JSON,gzip);表頭記來源代號、報表、月、端點、取得時刻、大小與 SHA-256。取得時刻不晚於該輪全史請求之時刻(一輪跨月結束時不記處理時刻);回應缺該月之已存日(`notInResponse`)而該月於該輪開始時仍未結束者,沿用原取得時刻。內容不變者不重寫(當月內容不變而於該輪中跨過月結束者只更新表頭)。全史約 107 個月。
 
 - **每次存檔之核對**:以單一請求取全史,範圍內(`opt.dayStart`、`opt.dayEnd` 所在之月,未給為 2018-02 至當前之月)之**全部之月**皆與已存者逐日核對:已存無而來源有之日補上(中間之月被刪除、損毀,或來源事後補上缺日或整月者,下次存檔即補回);同日而改值者保留已存值並回報 `revised`(本輪開始時之已存末日且不早於 UTC 昨日者除外);已存而來源未再列出者(含已存之月整月缺席、當月亦然)保留並回報 `notInResponse`。
 - **不合格之處置**:不合格之日(值、分類、時刻、同日兩列)只排除該日(不寫入,已存之值保留),記入 `invalid`、`status` 為 `'failed'`,該月之其他日與其他月照存;某月之列全不合格者該月失敗(`failed`);回應不完整(可定位之最早日不為 2018-02-01)、`metadata.error` 非 null、`name` 不符、非 JSON 者一個檔都不寫。
-- **單位檔不合格**(大小、雜湊、表頭、逐列檢核):`readFng` 讀到即 reject(訊息指出月,不含路徑);再存檔即重取並補回。表頭不符而本體仍可解析者,以其本體為依鍵合併之基準(不因壞表頭而丟失已存之日)。
+- **單位檔不合格**(大小、雜湊、表頭、逐列檢核;只有本體而無表頭者亦是):`readFng` 讀到即 reject(訊息指出月,不含路徑)。再存檔時依本體與來源而定:
+    - 來源有該月之列:重取並補回;表頭不符或遺失而本體仍可解析者,以其本體為依鍵合併之基準(不因壞表頭而丟失已存之日),改值保留舊值列 `revised`。
+    - 來源無該月之列、本體仍可解析:本體保留、列 `notInResponse`,表頭不修(`readFng` 仍 reject)。
+    - 來源無該月之列、本體無從作基準(解不開、內容不合):原檔原樣保留、不寫記號,列入 `failed`(`kind` 為 `'unrepaired'`)。
+    - 後二者確認可棄時,刪除該月之兩個單位檔後再存檔即重建(來源仍無該月者:已過之月寫記號、列 `missing`,當月計入 `nPending`)。
+- **本輪開始時之已存末日**(唯一可能被來源新值取代之日)只計合格之已存資料;其後之月另有不合格或無法讀取之檔時末日不可知,該輪不取代任何日(改值一律列 `revised`)。
 - 同一行程內同一資料夾之存檔依序執行;不同行程同時寫同一資料夾不受保護(請只由一個行程寫入)。
 
 ## Options
@@ -157,7 +162,8 @@ alternative.me 之公開 API(不需金鑰),`GET https://api.alternative.me/fng/`
 | 檔 | 案數 | 內容 |
 |---|---|---|
 | `unit-parseFng` | 16 | 回應之分類(結構、name、apiError、空、不完整、年代不合、上限)、分月、逐日分流、逐列檢核、本體 |
-| `api-fng` | 55 | 請求之形狀與節制、下載、存檔與補回(中間之月被刪或損毀、來源暫缺後補齊、不合格之日只排除該日、不完整之回應不寫、修訂不覆寫、來源未再列出者保留、寫檔失敗、跨年)、讀取、同步、收拒、紀錄 |
+| `unit-adapter` | 2 | 鉤子之契約(w-dwdata-source 之 `checkAdapterContract`)、已存本體與記號之檢核 |
+| `api-fng` | 60 | 請求之形狀、節制與停抓冷卻、下載、存檔與補回(中間之月被刪或損毀、來源暫缺後補齊、不合格之日只排除該日、不完整之回應不寫、修訂不覆寫、來源未再列出者保留、不合格之已存檔無從重建者保留、只剩本體之月、取得時刻、寫檔失敗、跨年)、讀取、同步、收拒、紀錄 |
 
 連網之手動核對:`node test/tools/liveNetwork.mjs`(至多 4 個請求、不重試、任兩次送出相隔 ≥ 5 秒;全部通過離開碼 0;`--only N4` 只跑一案)。
 

@@ -6,7 +6,8 @@ import crypto from 'crypto'
 import { createFakeServer } from 'w-dwdata-source/test/tools/fakeServer.mjs'
 import * as netGuard from 'w-dwdata-source/test/tools/netGuard.mjs'
 import { resetGates } from 'w-dwdata-source/test/tools/resetGates.mjs'
-import { waitUntil } from 'w-dwdata-source/test/tools/fakeTimers.mjs'
+import { createFakeTimers, traceAdvance, waitUntil } from 'w-dwdata-source/test/tools/fakeTimers.mjs'
+import { stopAtSyncDone } from 'w-dwdata-source/test/tools/syncStop.mjs'
 import WDwdataFng from '../src/WDwdataFng.mjs'
 import { createFng } from '../src/fng.mjs'
 import { GAPS, classOf, valueOf, days, expectRows, rawOf, fullBody, jsonItem, errItem, fixedTimers, unitPaths, readUnitBody, readUnitHead, listUnitFiles, sumN, captureLog } from './tools/fixture.mjs'
@@ -89,20 +90,41 @@ describe('api-fng', function() {
             assert.strictEqual(st.headers[1]['user-agent'], 'w-dwdata-fng-test')
         })
 
-        it('A4 節制之預設(timeRequestGap 2000; 同一主機自送出起算): 相鄰兩次下載之第二次先等待(wait事件reason為gap, 1000 < ms <= 2000)', async function() {
-            this.timeout(20000)
+        it('A4 節制之預設(timeRequestGap 2000; 同一主機自送出起算)與停抓之冷卻跨呼叫共用(同一注入之時鐘): 相鄰兩次下載之第二次先等待恰2000毫秒; 停抓之後之下一次呼叫不送請求, 冷卻(10分鐘)過後才送', async function() {
+            let clock = createFakeTimers({ now: Date.parse(NOW) }) //虛擬時刻: 只在advance時前進(不真等)
             let evs = []
-            let o = { endpoint: ep(), onTrace: (e) => evs.push({ ...e, t: performance.now() }) }
-            let f = WDwdataFng() //真時鐘: 節制之狀態為行程內共用(注入之時鐘於底層每次執行各一份, 見sgud/feedback)
-            await f.downloadFng(TODAY, TODAY, o)
-            await f.downloadFng(TODAY, TODAY, o)
-            let w = evs.filter((e) => e.type === 'wait' && e.reason === 'gap')
-            assert.ok(w.length >= 1, JSON.stringify(evs.map((e) => e.type)))
-            assert.ok(w[0].ms > 0 && w[0].ms <= 2000, `等待不超過預設之間隔: ${w[0].ms}`)
-            assert.ok(w.slice(1).every((x) => x.ms < 50), '其後之wait只為計時器取整之餘數(底層等待後再驗; 次數不釘)')
-            let at = evs.filter((e) => e.type === 'attempt').map((e) => e.t)
-            assert.ok(at.length === 2 && at[1] - at[0] >= 1990, `兩次送出之間隔(自送出起算)不小於2000毫秒: ${at[1] - at[0]}`)
+            let at = []
+            let adv = traceAdvance(clock, evs) //遇wait事件即推進至該等待之到期時刻
+            let onTrace = (e) => {
+                if (e.type === 'attempt') {
+                    at.push(clock.mono())
+                }
+                adv(e)
+            }
+            let f = createFng({ timers: clock })
+            let o = { endpoint: ep(), onTrace }
+            assert.strictEqual((await f.downloadFng(TODAY, TODAY, o)).length, 1)
+            assert.strictEqual((await f.downloadFng(TODAY, TODAY, o)).length, 1)
+            assert.deepStrictEqual(evs.filter((e) => e.type === 'wait').map((e) => [e.reason, e.ms]), [['gap', 2000]])
+            assert.deepStrictEqual(at, [0, 2000], '兩次送出之虛擬時刻相隔恰2000毫秒')
             assert.strictEqual(srv.reqs.length, 2)
+            //停抓之冷卻: 不完整之回應用盡重試即停抓該主機; 同一時鐘之下一次呼叫不送請求
+            st.respond = () => jsonItem(fullBody('2026-11-13', TODAY))
+            assert.strictEqual(await quiet(() => f.downloadFng(TODAY, TODAY, { ...o, retryTimes: 0 })), undefined)
+            assert.strictEqual(srv.reqs.length, 3)
+            st.respond = () => full()
+            let blocked = async (o2) => {
+                let b = await captureLog(() => f.downloadFng(TODAY, TODAY, o2))
+                assert.strictEqual(b.r, undefined)
+                assert.ok(b.logs.some((s) => s.includes('kind[notRequested]')), b.logs.join('|'))
+                assert.strictEqual(srv.reqs.length, 3, '冷卻中不送請求')
+            }
+            await blocked(o)
+            clock.advance(599999) //到期前1毫秒; timeRetryMax 0: 剩餘之冷卻一律不等
+            await blocked({ ...o, timeRetryMax: 0 })
+            clock.advance(1)
+            assert.strictEqual((await f.downloadFng(TODAY, TODAY, { ...o, timeRetryMax: 0 })).length, 1)
+            assert.strictEqual(srv.reqs.length, 4)
         })
 
         it('A3 轉址不跟隨(H2): 302至他處之回應為不合格(重試後失敗), 轉址之目標一次都未被請求', async function() {
@@ -168,7 +190,9 @@ describe('api-fng', function() {
             j.data.find((x) => x.timestamp === String(Date.parse('2026-07-15T00:00:00Z') / 1000)).value = ''
             st.respond = () => jsonItem(j)
             let f = mk()
-            assert.strictEqual(await quiet(() => f.downloadFng('2026-07-10', '2026-07-20', opt())), undefined)
+            let b = await captureLog(() => f.downloadFng('2026-07-10', '2026-07-20', opt()))
+            assert.strictEqual(b.r, undefined)
+            assert.ok(b.logs.some((s) => s.includes('can not get alternativeme report[fng]') && s.includes('kind[invalid]')), b.logs.join('|')) //逐列不合之下載失敗, 紀錄之kind與存檔之分類一致
             assert.strictEqual(await quiet(() => f.downloadFng('2026-07-15', '2026-07-15', opt())), undefined)
             assert.deepStrictEqual(await f.downloadFng('2026-07-16', '2026-07-31', opt()), expectRows('2026-07-16', '2026-07-31'))
             assert.deepStrictEqual(await f.downloadFng('2026-08-01', TODAY, opt()), expectRows('2026-08-01', TODAY))
@@ -341,7 +365,7 @@ describe('api-fng', function() {
             st.respond = () => jsonItem(j)
             let r = await quiet(() => mk().saveFng(NAME, opt()))
             assert.strictEqual(r.status, 'failed')
-            assert.deepStrictEqual(r.failed.map((v) => [v.unit, v.kind]), [['2019-05', 'invalid']])
+            assert.deepStrictEqual(r.failed.map((v) => [v.unit, v.kind, v.request]), [['2019-05', 'invalid', 1]], '由全史判定之不合格帶該請求之序號')
             assert.strictEqual(r.invalid.length, 31)
             assert.strictEqual(r.nSaved, 105)
             assert.ok(!fs.existsSync(unitPaths(FD, NAME, '2019-05').head))
@@ -369,6 +393,7 @@ describe('api-fng', function() {
             let r = await quiet(() => f.saveFng(NAME, opt()))
             assert.strictEqual(r.status, 'failed')
             assert.strictEqual(r.kind, 'invalidResponse')
+            assert.deepStrictEqual([r.failed.length, new Set(r.failed.map((v) => v.request))], [106, new Set([1])], '一個全史請求之失敗: 各月帶同一request')
             assert.strictEqual(srv.reqs.length, 3)
             assert.deepStrictEqual(listUnitFiles(FD, NAME), [])
             resetGates() //不完整之回應用盡重試即停抓該主機(冷卻); 模擬冷卻已過
@@ -480,6 +505,18 @@ describe('api-fng', function() {
             assert.deepStrictEqual(await f.readFng(FD, NAME, { dayStart: d, dayEnd: d }), expectRows(d, d))
         })
 
+        it('S14d 末日之取代之界線含UTC昨日: 已存末日恰為昨日而來源改值時以新值取代, 當日之新日補上', async function() {
+            await mk().saveFng(NAME, opt())
+            let yv = (valueOf(TODAY) + 17) % 101
+            st.respond = () => full({ to: '2026-11-16', over: { [TODAY]: yv } })
+            let g = mk('2026-11-16T03:00:00Z')
+            let r = await g.saveFng(NAME, opt())
+            assert.deepStrictEqual(r.revised, [])
+            assert.deepStrictEqual(r.changed.map((v) => [v.unit, v.n]), [['2026-11', 1]])
+            assert.deepStrictEqual(r.added.map((v) => [v.unit, v.n]), [['2026-11', 1]])
+            assert.deepStrictEqual(await g.readFng(FD, NAME, { dayStart: TODAY, dayEnd: TODAY }), [{ date: TODAY, value: yv, classification: classOf(yv) }])
+        })
+
         it('S14b 新日與已存末日之修訂同時到來: 本輪開始時之已存末日仍以新值取代(不因本輪之新日而改判為修訂), 新日補上', async function() {
             let f = mk()
             await f.saveFng(NAME, opt())
@@ -557,6 +594,136 @@ describe('api-fng', function() {
             assert.deepStrictEqual(await f.readFng(FD, NAME), ALL())
         })
 
+        it('S24 不合格之已存檔而來源無該月之列(無從重建)者不覆寫、不寫記號, 列為unrepaired: 原位元組保留(已過之月與當月皆然); 刪除該月之兩檔後再存即重建', async function() {
+            let f = mk()
+            await f.saveFng(NAME, opt())
+            let ps = unitPaths(FD, NAME, '2022-06')
+            let pc = unitPaths(FD, NAME, '2026-11')
+            fs.writeFileSync(ps.body, Buffer.from('not gzip'))
+            fs.writeFileSync(pc.body, Buffer.from('not gzip'))
+            let snap = () => [ps, pc].map((p) => [fs.readFileSync(p.body), fs.readFileSync(p.head)])
+            let s0 = snap()
+            st.respond = () => full({ to: '2026-10-31', skip: [...GAPS, ...days('2022-06-01', '2022-06-30')] })
+            let { r, logs } = await captureLog(() => f.saveFng(NAME, opt()))
+            assert.strictEqual(r.status, 'failed')
+            assert.deepStrictEqual(r.failed.map((v) => [v.unit, v.kind, v.attempts, v.request]), [['2022-06', 'unrepaired', 0, null], ['2026-11', 'unrepaired', 0, null]])
+            assert.deepStrictEqual([r.missing, r.nMarked, r.nPending, r.nSaved, r.notInResponse], [[], 0, 0, 0, []])
+            assert.deepStrictEqual(snap(), s0, '兩檔原樣保留')
+            assert.ok(logs.some((s) => s.includes('can not repair alternativeme report[fng] unit[2022-06]')), logs.join('|'))
+            for (let p of [ps, pc]) {
+                fs.rmSync(p.body)
+                fs.rmSync(p.head)
+            }
+            let r2 = await f.saveFng(NAME, opt())
+            assert.deepStrictEqual([r2.failed, r2.missing, r2.nMarked, r2.nPending], [[], [{ dataset: 'fng', unit: '2022-06' }], 1, 1], '刪除後: 已過之月寫記號(missing), 未存之當月為pending')
+            assert.strictEqual(readUnitHead(FD, NAME, '2022-06').state, 'unconfirmed')
+            assert.ok(!fs.existsSync(pc.head))
+            st.respond = () => full()
+            let r3 = await f.saveFng(NAME, opt())
+            assert.strictEqual(r3.status, 'saved')
+            assert.deepStrictEqual(await f.readFng(FD, NAME), ALL())
+        })
+
+        it('S25 只剩本體(表頭遺失)之月: readFng拒絕(不靜默少列); 來源無該月之列時以本體為依鍵合併之基準(記notInResponse、本體不動、不寫記號); 來源有該月即重建', async function() {
+            let f = mk()
+            await f.saveFng(NAME, opt())
+            let p = unitPaths(FD, NAME, '2022-06')
+            fs.rmSync(p.head)
+            let b0 = fs.readFileSync(p.body)
+            await assert.rejects(f.readFng(FD, NAME), { message: 'invalid data file: must be a complete file written by the save function (save again to fetch it), report[fng] unit[2022-06]' })
+            st.respond = () => full({ skip: [...GAPS, ...days('2022-06-01', '2022-06-30')] })
+            let r = await f.saveFng(NAME, opt())
+            assert.strictEqual(r.status, 'anomaly')
+            assert.deepStrictEqual(r.notInResponse.map((v) => [v.unit, v.n]), [['2022-06', 30]])
+            assert.deepStrictEqual([r.failed, r.missing, r.nMarked], [[], [], 0])
+            assert.ok(fs.readFileSync(p.body).equals(b0))
+            assert.ok(!fs.existsSync(p.head))
+            st.respond = () => full({ skip: [...GAPS, '2022-06-15'] }) //來源有該月但缺一舊日: 依鍵合併重建, 只存於本體之舊日保留
+            let r2 = await f.saveFng(NAME, opt())
+            assert.strictEqual(r2.status, 'anomaly')
+            assert.deepStrictEqual(r2.notInResponse.map((v) => [v.unit, v.n]), [['2022-06', 1]])
+            assert.deepStrictEqual(r2.added, [])
+            assert.ok(fs.existsSync(p.head), '表頭重建')
+            assert.deepStrictEqual(await f.readFng(FD, NAME), ALL())
+        })
+
+        it('S26 取得時刻為全史請求之時刻(隨快取帶回): 一輪跨月結束時各月之表頭不記處理時刻; 當月內容未變而跨月者只更新表頭', async function() {
+            let t = 0
+            let clock = { ...fixedTimers(NOW), now: () => t }
+            let f = createFng({ timers: clock })
+            let T_REQ = '2026-11-30T23:59:50.000Z'
+            let crossing = (body) => () => {
+                t = Date.parse('2026-12-01T00:00:10Z') //回應到達時已跨月
+                return body()
+            }
+            t = Date.parse(T_REQ)
+            let src = () => full({ to: '2026-11-30', skip: [...GAPS, ...days('2023-03-01', '2023-03-31')] }) //2023-03整月缺: 記號之表頭亦記請求之時刻
+            st.respond = crossing(src)
+            let r = await f.saveFng(NAME, opt())
+            assert.deepStrictEqual([r.nSaved, r.nMarked], [105, 1])
+            assert.strictEqual(readUnitHead(FD, NAME, '2023-03').state, 'unconfirmed')
+            assert.deepStrictEqual(new Set(['2018-02', '2022-06', '2023-03', '2026-11'].map((m) => readUnitHead(FD, NAME, m).fetchedAt)), new Set([T_REQ]))
+            //內容未變而跨月: 當月(開放中)轉為不開放, 只更新表頭; 其他月不寫
+            let T_REQ2 = '2026-11-30T23:59:55.000Z'
+            t = Date.parse(T_REQ2)
+            st.respond = crossing(src)
+            let mt = () => fs.statSync(unitPaths(FD, NAME, '2026-11').body).mtimeMs
+            let m0 = mt()
+            let r2 = await f.saveFng(NAME, opt())
+            assert.deepStrictEqual([r2.status, r2.nSaved, r2.nMarked, r2.nUnchanged], ['upToDate', 0, 0, 106])
+            assert.strictEqual(readUnitHead(FD, NAME, '2026-11').fetchedAt, T_REQ2)
+            assert.strictEqual(readUnitHead(FD, NAME, '2022-06').fetchedAt, T_REQ)
+            assert.strictEqual(mt(), m0, '只更新表頭, 本體不重寫')
+        })
+
+        it('S27 本輪開始時之已存末日只計合格之已存資料: 末月之表頭損毀(本體仍可作合併基準)時, 今日之修訂保留舊值列revised, 下一輪(表頭已修復)才取代; 損毀之當月整月缺席仍記notInResponse(不以pending掩蓋)', async function() {
+            let f = mk()
+            await f.saveFng(NAME, opt())
+            let breakHead = () => {
+                let h = readUnitHead(FD, NAME, '2026-11')
+                h.sha256 = '0'.repeat(64)
+                fs.writeFileSync(unitPaths(FD, NAME, '2026-11').head, JSON.stringify(h))
+            }
+            let tv = (valueOf(TODAY) + 11) % 101
+            st.respond = () => full({ over: { [TODAY]: tv } })
+            breakHead()
+            let r = await quiet(() => f.saveFng(NAME, opt()))
+            assert.strictEqual(r.status, 'anomaly')
+            assert.deepStrictEqual([r.revised.map((v) => v.date), r.changed], [[TODAY], []])
+            assert.deepStrictEqual(await f.readFng(FD, NAME, { dayStart: TODAY }), expectRows(TODAY, TODAY), '舊值保留, 表頭已修復')
+            let r2 = await f.saveFng(NAME, opt())
+            assert.deepStrictEqual([r2.revised, r2.changed.map((v) => [v.unit, v.n])], [[], [['2026-11', 1]]])
+            breakHead()
+            let b0 = fs.readFileSync(unitPaths(FD, NAME, '2026-11').body)
+            st.respond = () => full({ to: '2026-10-31' })
+            let r3 = await f.saveFng(NAME, opt())
+            assert.strictEqual(r3.status, 'anomaly')
+            assert.deepStrictEqual(r3.notInResponse.map((v) => [v.unit, v.n]), [['2026-11', 15]])
+            assert.deepStrictEqual([r3.nPending, r3.failed], [0, []])
+            assert.ok(fs.readFileSync(unitPaths(FD, NAME, '2026-11').body).equals(b0))
+            //月初: 末月(12月)之表頭損毀時, 末日不可知, 不得退至11月之末日(昨日)而放寬覆寫
+            let g = mk('2026-12-01T03:00:00Z')
+            st.respond = () => full({ to: '2026-12-01' })
+            await g.saveFng('m', opt())
+            let h = readUnitHead(FD, 'm', '2026-12')
+            h.sha256 = '0'.repeat(64)
+            fs.writeFileSync(unitPaths(FD, 'm', '2026-12').head, JSON.stringify(h))
+            let yv = (valueOf('2026-11-30') + 13) % 101
+            st.respond = () => full({ to: '2026-12-01', over: { '2026-11-30': yv } })
+            let r4 = await quiet(() => g.saveFng('m', opt()))
+            assert.deepStrictEqual([r4.revised.map((v) => v.date), r4.changed], [['2026-11-30'], []])
+            //末月之檔無法讀取(表頭之位置為資料夾)時亦同
+            st.respond = () => full({ to: '2026-12-01' })
+            await g.saveFng('n', opt())
+            let hp = unitPaths(FD, 'n', '2026-12').head
+            fs.rmSync(hp)
+            fs.mkdirSync(hp)
+            st.respond = () => full({ to: '2026-12-01', over: { '2026-11-30': yv } })
+            let r5 = await quiet(() => g.saveFng('n', opt()))
+            assert.deepStrictEqual(r5.failed.map((v) => [v.unit, v.kind]), [['2026-12', 'readError']])
+            assert.deepStrictEqual([r5.revised.map((v) => v.date), r5.changed], [['2026-11-30'], []])
+        })
+
         it('S21 跨年: 新年之第一日成為新分桶(年)之新月', async function() {
             st.respond = () => full({ to: '2027-01-01' })
             let r = await mk('2027-01-01T01:00:00Z').saveFng(NAME, opt())
@@ -612,37 +779,45 @@ describe('api-fng', function() {
 
     describe('同步(FNG-SYNC)', function() {
 
-        //stopAt, 觀察回調: 收集事件, 於第n個syncDone之回調內同步地stop(該輪已完成且各輪不重疊, 其後不再起新輪; 不留進行中之輪影響其後之測試)
-        let stopAt = (evs, n, get) => (e) => {
-            evs.push(e)
-            if (e.type === 'syncDone' && e.n === n) {
-                get().stop()
-            }
+        //停止: stopAtSyncDone(底層test/tools)於第n個syncDone之回調內同步地stop(該輪已完成且各輪不重疊, 其後不再起新輪; 不留進行中之輪影響其後之測試); 另於afterEach停止各任務(斷言失敗之案亦不留定時器)
+        let syncs = []
+        let keep = (s) => {
+            syncs.push(s)
+            return s
         }
 
-        it('Y1 run立即執行一輪並定時再執行; 事件syncRun、syncDone(n、status、kind); stop後不再呼叫觀察回調', async function() {
-            let evs = []
-            let s = mk().syncFng(NAME, opt({ timeSyncInterval: 200, onTrace: stopAt(evs, 2, () => s) }))
+        afterEach(function() {
+            for (let s of syncs) {
+                s.stop()
+            }
+            syncs = []
+        })
+
+        it('Y1 run立即執行一輪並定時再執行; 事件syncRun、syncDone(n、status、kind); stop後不再呼叫觀察回調、不再送請求', async function() {
+            let st2 = stopAtSyncDone(2)
+            let evs = st2.events
+            let s = keep(st2.bind(mk().syncFng(NAME, opt({ timeSyncInterval: 200, onTrace: st2.onTrace }))))
             s.run()
             await waitUntil(() => evs.filter((e) => e.type === 'syncDone').length >= 2, 30000)
             let dones = evs.filter((e) => e.type === 'syncDone')
-            assert.deepStrictEqual([dones[0].n, dones[0].status], [1, 'saved'])
-            assert.deepStrictEqual([dones[1].n, dones[1].status], [2, 'upToDate'])
+            assert.deepStrictEqual([dones[0].n, dones[0].status, dones[0].kind], [1, 'saved', ''])
+            assert.deepStrictEqual([dones[1].n, dones[1].status, dones[1].kind], [2, 'upToDate', ''])
             assert.ok(evs.some((e) => e.type === 'unit'), '各月之unit事件')
             assert.ok(evs.every((e) => Object.isFrozen(e)))
             let n0 = evs.length
+            let q0 = srv.reqs.length
             await new Promise((resolve) => setTimeout(resolve, 600)) //否定之斷言: 短暫之觀察窗(3倍間隔)
-            assert.strictEqual(evs.length, n0)
+            assert.deepStrictEqual([evs.length, srv.reqs.length], [n0, q0])
         })
 
         it('Y2 建立時即檢測(無效即同步拋, 未啟動)並取opt之快照: 建立後改opt不影響', async function() {
             assert.throws(() => mk().syncFng(NAME, opt({ proxy: 'http://p' })), { message: /^invalid opt\.proxy/ })
             assert.throws(() => mk().syncFng('', opt()), { message: /name/ })
             let o = opt({ timeSyncInterval: 3600000 })
-            let evs = []
-            let s = null
-            o.onTrace = stopAt(evs, 1, () => s)
-            s = mk().syncFng(NAME, o)
+            let st1 = stopAtSyncDone(1)
+            let evs = st1.events
+            o.onTrace = st1.onTrace
+            let s = keep(st1.bind(mk().syncFng(NAME, o)))
             o.fdData = path.join(FD, 'other')
             o.endpoint = 'http://127.0.0.1:1/'
             s.run()
@@ -657,8 +832,9 @@ describe('api-fng', function() {
             st.respond = () => new Promise((resolve) => {
                 gate = () => resolve(full())
             })
-            let evs = []
-            let s = mk().syncFng(NAME, opt({ timeSyncInterval: 20, onTrace: stopAt(evs, 1, () => s) }))
+            let st1 = stopAtSyncDone(1)
+            let evs = st1.events
+            let s = keep(st1.bind(mk().syncFng(NAME, opt({ timeSyncInterval: 20, onTrace: st1.onTrace }))))
             s.run()
             //同步點: 第一輪之請求已到假伺服器(被扣住)且其後已略過2次(syncSkip可早於請求之到達, 故兩者皆等)
             await waitUntil(() => srv.reqs.length >= 1 && gate !== null && evs.filter((e) => e.type === 'syncSkip').length >= 2, 30000)
@@ -694,13 +870,15 @@ describe('api-fng', function() {
             for (let [o, n] of [[{ retryTimes: 0 }, 1], [{}, 4]]) {
                 resetGates()
                 srv.reqs.length = 0
-                let evs = []
-                let s = mk().syncFng(NAME, opt({ ...o, retryTimes: o.retryTimes, timeSyncInterval: 3600000, onTrace: stopAt(evs, 1, () => s) }))
+                let st1 = stopAtSyncDone(1)
+                let evs = st1.events
+                let s = keep(st1.bind(mk().syncFng(NAME, opt({ ...o, retryTimes: o.retryTimes, timeSyncInterval: 3600000, onTrace: st1.onTrace }))))
                 await quiet(async () => {
                     s.run()
                     await waitUntil(() => evs.some((e) => e.type === 'syncDone'), 30000)
                 })
-                assert.strictEqual(evs.find((e) => e.type === 'syncDone').status, 'failed')
+                let done = evs.find((e) => e.type === 'syncDone')
+                assert.deepStrictEqual([done.status, done.kind], ['failed', 'httpError'])
                 assert.strictEqual(srv.reqs.length, n)
             }
         })

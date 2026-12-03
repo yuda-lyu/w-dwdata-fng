@@ -70,7 +70,7 @@ let checkDayArg = (v, name) => {
 
 
 //newCtx, 一次呼叫之收集處(見adapter.mjs)
-let newCtx = (mode) => ({ mode, revised: [], invalid: [], unlocated: 0, lastStored: null, storedMonths: new Set(), today: null })
+let newCtx = (mode) => ({ mode, revised: [], invalid: [], unlocated: 0, replaceable: undefined, today: null })
 
 
 //countBy, 依鍵計數(保留首見之序)
@@ -143,7 +143,7 @@ let createFng = (inj = {}) => {
             from: s.dayStart,
             to: s.dayEnd,
             refetchDays: [],
-            refetchRecent: Number.MAX_SAFE_INTEGER, //全部之月皆重取(全史已於同一請求取得), 逐日核對已存者
+            refetchRecent: Number.MAX_SAFE_INTEGER, //全部之月皆重取(全史已於同一請求取得), 逐日核對已存者(底層README所定全史型之寫法)
             recheckMissing: false,
             run: s.run,
             timers,
@@ -213,7 +213,8 @@ let createFng = (inj = {}) => {
      * - 同日而值或分類與已存者不同時，**保留已存之值**並列於revised(含舊值與新值；不靜默改寫歷史)，唯本輪開始時之已存末日且不早於UTC昨日者(來源當日之值可能尚在更新)以來源之新值取代並計入changed；要改採來源之新值者，刪除該月之單位檔後再存檔即以來源為準；
      * - 已存而來源未再列出之日保留(不刪)，該月記入notInResponse(當月亦然)；
      * - 不合格之日(值、分類、時刻、同日兩列)只排除該日(不寫入、已存之值保留)，記入invalid且status為'failed'，該月之其他日與其他月照存；該月之列全不合格者該月失敗(記入failed)；有時刻無法解析之列者，其餘照存，status為'failed'並記入invalid；
-     * - 回應不完整(可定位之最早日不為2018-02-01)、metadata.error非null、name不符者皆不寫。
+     * - 回應不完整(可定位之最早日不為2018-02-01)、metadata.error非null、name不符者皆不寫；
+     * - 已存之單位檔不合格(壞檔、只有本體等)者：本體仍可解析即為依鍵合併之基準(回應有該月之列即重建；無則本體保留、記入notInResponse，表頭不修)；本體無從作基準(解不開、內容不合)而回應無該月之列者，原檔原樣保留(不寫記號)，記入failed且kind為'unrepaired'。確認可棄者刪除該月之兩檔後再存檔即重建(來源仍無該月者：已過之月寫記號、當月計入nPending)。本輪開始時之已存末日只計合格之已存資料，其後之月另有不合格或無法讀取之檔者該輪不取代任何日。
      * 存於'<fdData>/<name>/alternativeme/fng/<YYYY>/'，各月為'YYYY-MM.body.gz'(該月之來源原列：value、value_classification、timestamp，依日期遞增之JSON，gzip)與'YYYY-MM.head.json'(表頭：端點、取得時刻、大小、SHA-256)；內容不變者不重寫。同一行程內同一資料夾之存檔依序執行；不同行程同時寫同一資料夾不受保護(請只由一個行程寫入)。
      *
      * @async
@@ -224,7 +225,7 @@ let createFng = (inj = {}) => {
      * @param {String} [opt.dayStart] - 處理範圍之起日'YYYY-MM-DD'(UTC；以其所在之月起，整月處理)；每次皆生效；未給為來源之全部(2018-02-01起)；早於起日之已存月不動；決定資料口徑，給了而無效即reject
      * @param {String} [opt.dayEnd] - 處理範圍之迄日'YYYY-MM-DD'(UTC；至其所在之月，整月處理)；未給至UTC今日；給了而無效或早於opt.dayStart即reject
      * @param {*} [opt.refetchDays] - 不提供(每次存檔皆逐日核對全部之月)；給了即reject，opt.refetchRecent、opt.recheckMissing亦同
-     * @returns {Promise} resolve回傳w-dwdata-source之結果物件加上revised與invalid：{ status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable, revised, invalid }。status依序為'failed'(有失敗之月、不採之日或不可定位之列)、'anomaly'(無失敗而有notInResponse或revised)、'saved'(有寫檔)、'upToDate'；first、last為本次寫入之最早與最晚之月；added、changed為 [{ source, report, unit, n }](n為日數)；failed為 [{ source, report, unit, kind, httpStatus, attempts }]；missing為來源無資料之已過之月 [{ dataset, unit }]；revised為 [{ date, old: { value, classification }, new: { value, classification } }]；invalid為 [{ unit, date, code, n }](code為'invalidRow'、'duplicateDate'(該日之列皆不採)或'unlocatedRow'；前二者為不採之日、n為1，後者unit與date為null、n為列數)；fd(含資料名稱之路徑)與haltedKeys(主機)為結構欄位，勿整份印入紀錄。name、opt之無效者於任何連網、建夾、寫檔前reject
+     * @returns {Promise} resolve回傳w-dwdata-source之結果物件加上revised與invalid：{ status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable, revised, invalid }。status依序為'failed'(有失敗之月、不採之日或不可定位之列)、'anomaly'(無失敗而有notInResponse或revised)、'saved'(有寫檔)、'upToDate'；first、last為本次寫入之最早與最晚之月；added、changed為 [{ source, report, unit, n }](n為日數)；failed為 [{ source, report, unit, kind, httpStatus, attempts, request }](kind為請求之分類、'invalid'(該月之列全不合格)、'unrepaired'(不合格之已存檔無從重建)、'saveError'等；request為所屬之請求於本次呼叫內之序號，全史請求失敗或由全史判定不合格之各月同號，非請求之失敗為null)；missing為來源無資料之已過之月 [{ dataset, unit }]；revised為 [{ date, old: { value, classification }, new: { value, classification } }]；invalid為 [{ unit, date, code, n }](code為'invalidRow'、'duplicateDate'(該日之列皆不採)或'unlocatedRow'；前二者為不採之日、n為1，後者unit與date為null、n為列數)；fd(含資料名稱之路徑)與haltedKeys(主機)為結構欄位，勿整份印入紀錄。name、opt之無效者於任何連網、建夾、寫檔前reject
      * @example
      *
      * import WDwdataFng from 'w-dwdata-fng'
@@ -240,7 +241,7 @@ let createFng = (inj = {}) => {
     }
 
     /**
-     * 讀取已存之恐慌與貪婪指數(saveFng之資料夾之各月)，不連網、不寫檔。各月之單位檔逐一核對(表頭之來源、月、大小、SHA-256與本體之逐列檢核)，任一不合格即reject 'invalid data file: must be a complete file written by the save function (save again to fetch it), report[fng] unit[<月>]'(處置：再存檔即補回；訊息不含路徑)。
+     * 讀取已存之恐慌與貪婪指數(saveFng之資料夾之各月)，不連網、不寫檔。各月之單位檔逐一核對(表頭之來源、月、大小、SHA-256與本體之逐列檢核)，任一不合格(含只有本體而無表頭之月，不靜默少列)即reject 'invalid data file: must be a complete file written by the save function (save again to fetch it), report[fng] unit[<月>]'(處置：再存檔即補回；來源已無該月之列者見saveFng之不合格檔之處置；訊息不含路徑)。
      *
      * @async
      * @function readFng

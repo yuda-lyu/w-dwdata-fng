@@ -11,3 +11,12 @@
 | 2026-12-03 | 自有套件 | w-dwdata-source | `test/tools/` 可加一個「於第 n 個 `syncDone` 之回調內同步地 `stop()`」之輔助(各來源套件之同步測試皆需要):以輪詢看到 `syncDone` 後才 `stop()`,其間計時器可起新一輪,其請求與寫檔落入其後之測試 | 本套件 `test/api-fng.test.mjs` 之 `stopAt`;變異第 2 輪中 Y3、Y5、O6 於多項無關之變異下同時失敗 |
 | 2026-12-03 | 全域技能 | role-coder-for-test | §8(計時器相關之測試)可補:定時任務之測試於「完成事件」之回調內同步地停止(勿於輪詢看到事件後才停);以「略過/忙碌」事件為同步點時,另等被扣住之請求已到達(略過事件可早於請求之到達).兩者皆只在負載下(變異之跑器)現形,單獨連跑 20 次可全綠 | 本套件 Y1~Y3、Y5;變異第 2、3 輪之失敗訊息(`0 !== 1`) |
 | 2026-12-03 | 自有套件 | w-dwdata-source | 一請求多單位之來源,該請求失敗時 `failed` 每單位一筆且各帶同一 `attempts`(本套件 106 筆),使用端難以看出只是一個請求之失敗.建議:同一請求之失敗合併或於 `failed` 標記共用之請求 | 本套件 `test/api-fng.test.mjs` S10(`kind` 為 `invalidResponse`,`failed` 106 筆);底層 `src/units.mjs` 約 678~680 行 |
+| 2026-12-03 | 處置 | 承接「壞檔被記號覆寫」列(w-dwdata-source) | 已於 w-dwdata-source 1.0.2 處置(R8):不合格之已存檔而無資料可寫者不覆寫、不寫記號,列 `unrepaired`;本套件改用並補測試 | 底層 README、`sgud/rule/rulebook_users.md` 影響表③;本套件 `test/api-fng.test.mjs` S24、S25 |
+| 2026-12-03 | 處置 | 承接「本輪開始時之已存狀態」列(w-dwdata-source) | 已於 1.0.2 處置(R9):`env.stored`、`env.storedKeys`、`env.readStored`;本套件移除 `codes instanceof Set` 分支 | 本套件 `src/adapter.mjs` `hasStored`、`replaceableOf` |
+| 2026-12-03 | 處置 | 承接「全部單位皆重取」列(w-dwdata-source) | 已於 1.0.2 處置(R10):不另設選項,文件寫明全史型以 `refetchRecent: Number.MAX_SAFE_INTEGER`;本套件之寫法即此,未改 | 底層 README〈全史型來源要範圍內全部單位皆重取〉 |
+| 2026-12-03 | 處置 | 承接「注入之 timers 兩層快照」列(w-dwdata-source) | 已於 1.0.2 處置(R3):已取之快照原樣回傳,同一注入物跨呼叫共用節制與冷卻;本套件 A4 改回注入之時鐘 | 本套件 `test/api-fng.test.mjs` A4 |
+| 2026-12-03 | 處置 | 承接「syncDone 內同步 stop 之輔助」列(w-dwdata-source) | 已於 1.0.2 處置(R11):`test/tools/syncStop.mjs` 之 `stopAtSyncDone`;本套件刪除自寫之 `stopAt` | 本套件 `test/api-fng.test.mjs` Y1~Y3、Y5 |
+| 2026-12-03 | 處置 | 承接「role-coder-for-test §8 可補」列(全域技能) | 已併入 AI 設定庫 `58ac4cc`(`references/timer-tests.md` §1、§3 ⑩⑪;各機同步後生效) | 主控之派工說明 |
+| 2026-12-03 | 處置 | 承接「同一請求之失敗合併或標記」列(w-dwdata-source) | 已於 1.0.2 處置(R12):`failed` 每筆帶 `request`;本套件之由全史判定之 `invalid` 亦帶之 | 本套件 `test/api-fng.test.mjs` S8c、S10 |
+| 2026-12-03 | 自有套件 | w-dwdata-source | 於 `gate` 或 `attempt` 之觀察回調內同步 `stop()` 時,該次請求仍送出(送出前之停止檢查在回調之前).建議:觀察回調返回後、送出前再查一次 signal(低:需於回調內同步停止才現形) | 底層 `src/request.mjs` 約 405~425 行(`acquire` → `trace('gate')`/`trace('attempt')` → `requestOnce`,其間無停止檢查);本輪外審指出,讀碼核實,未寫重現測試 |
+| 2026-12-03 | 自有套件 | w-dwdata-source | `env.stored` 對「只有端點不同之合格記號」與壞檔同報 `bad`,來源無從區分(本套件當月之空回應分類因此把該記號視同已有存檔;須時鐘回撥或他機資料夾才遇得到).建議:`state` 另分出此類,或文件寫明(低) | 底層 `src/units.mjs` `storedOf`、第一段之 `marker` 判定;本輪外審指出,讀碼核實 |
