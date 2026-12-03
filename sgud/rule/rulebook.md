@@ -6,7 +6,8 @@
 
 - **FNG-G-1 建於 w-dwdata-source**:請求(節制、重試、Retry-After、停抓、轉址不跟隨、本體上限)、單位檔(兩檔、表頭 SHA-256 與端點)、單位迴圈(列單位 → 讀已存 → 取得 → 寫前驗 → 依鍵提交)、同步與選項之讀取一律經底層;本套件只寫來源之語意(回應分類、分月、逐列檢核、單位之範圍、空月之分類、修訂政策、入口與回傳之形狀).不另寫傳輸層、存檔層、選項讀取層.盤點:`git grep -n "from 'w-dwdata-source" -- src`(只 `src/adapter.mjs`、`src/fng.mjs`);`git grep -n "fetch(\|writeFile\|getOptReader" -- src`(0 筆).
 - **FNG-G-2 單一擁有者**:回應分類與逐列檢核 `src/parseFng.mjs`;鉤子 `src/adapter.mjs`;入口、預設、回傳 `src/fng.mjs`;`src/WDwdataFng.mjs` 只組裝.
-- **FNG-G-3 依賴**:`wsemi`、`w-dwdata-source` ^1.0.2(Level 5);工具函數先查 wsemi(`isPlainObj`、`isday`、`chkPath` 用之;遮罩、觀察回調、互斥經底層).
+- **FNG-G-3 依賴**:`wsemi` ^1.9.97(起訖相同之 `getTimeBetween` 回 `[tstart]`、`addDay` 自此版起)、`w-dwdata-source` ^1.0.3(Level 5);工具函數先查 wsemi(`isPlainObj`、`isday`、`chkPath` 用之;遮罩、觀察回調、互斥經底層).
+- **FNG-G-5 日期之曆法運算用 wsemi**(跨套件規格,2026-12-03 裁示):各月之列舉 `getTimeBetween(a, b, 'months')`、日之加減 `addDay`、日期之檢核 `isday`;不自寫曆法運算、不宣告 dayjs.`addDay` 與其他 wsemi 日期函數遇無效輸入或超出 0000~9999 回 `''`,呼叫端須處置(`''` 比任何日期小,直接比較即放寬;見 FNG-SAVE-2).例外:unix 秒轉 UTC 日(`src/parseFng.mjs` `dayOfRaw`;wsemi 無對應函數,輸入限 0 至 9999-12-31,不經本機時間);`test/tools/` 之自寫日期運算(作為測試之獨立對照,不與受測物用同一函數).盤點:`git grep -nE "86400|Date\.UTC|new Date|toISOString|getUTC|midnightOf" -- src`(只 `src/parseFng.mjs` 之 `dayOfRaw` 與 `checkRows` 之 00:00 判定兩行);`git grep -n "dayjs" -- src package.json`(0 筆).測試:H3~H5.
 - **FNG-G-4 用底層之正式介面,不寫繞行之權宜**:本輪開始時之已存狀態只經 `env.stored`、`env.storedKeys`、`env.readStored`(不以 `checkStored` 之 `codes` 型別推斷呼叫階段);快取之回應帶回 `fetchedAt`;由快取之全史判定之 `invalid` 帶 `request`;同步測試之停止用底層 `test/tools/syncStop.mjs`;時鐘之節制與冷卻跨呼叫共用,測試以注入之時鐘驗.盤點:`git grep -nE "codes instanceof|ctx\.(storedMonths|lastStored)|let stopAt" -- src test`(0 筆).
 
 ## FNG-API 入口
@@ -36,14 +37,14 @@
 ## FNG-UNIT 單位(`src/adapter.mjs`)
 
 - **FNG-UNIT-1** 來源代號 `alternativeme`、報表 `fng`、資料集 `fng`、`clock` 為 UTC、單位為 UTC 月(鍵 `YYYY-MM`)、分桶為年;路徑 `<fdData>/<name>/alternativeme/fng/<YYYY>/<YYYY-MM>.{body.gz,head.json}`.測試:S1.
-- **FNG-UNIT-2** `listUnits`:範圍 `[max(from, 2018-02-01), min(to, UTC今日)]` 之各月;起大於迄為空.測試:D3、S18.
+- **FNG-UNIT-2** `listUnits`:範圍 `[max(from, 2018-02-01), min(to, UTC今日)]` 之各月(`getTimeBetween(起月, 迄月, 'months')`,同月為 1 個);起大於迄(含同月)為空——此判斷在列月之前,不可省(同月而起日晚於迄日時 `getTimeBetween` 仍回該月).測試:H3、H5、D3、S18、S22.
 - **FNG-UNIT-3** `classifyEmpty`:已有存檔之月(含當月;`env.stored(月).state` 為 `'data'` 或 `'bad'`)與已過之月 `unconfirmed`(已存之資料由底層記入 `notInResponse`、保留;不合格之檔列 `unrepaired`,見 FNG-SAVE-7;未存者寫記號、missing),未存之當月 `transient`(pending,不寫).測試:S7、S12b、S20、S24、S27.已知限制:底層對「只有端點不同之合格記號」亦報 `bad`,當月若存有此記號(時鐘回撥或自他機搬來之資料夾才可能)以 `unconfirmed` 重寫記號而非 `pending`.
 - **FNG-UNIT-4** `isOpen`:當前之 UTC 月.**不影響重取之決定**(FNG-SAVE-1 已強制重取全部之月);底層 1.0.2 起影響表頭:開放中之月內容不變而於該輪中跨月者只更新表頭(S26),回應缺其舊日者沿用原取得時刻.另供日後縮小核對範圍時仍每輪重取當月.
 
 ## FNG-SAVE 存檔(`src/fng.mjs` `saveCore`、`src/adapter.mjs` `mergeBodies`)
 
 - **FNG-SAVE-1 每次存檔逐日核對範圍內之全部之月**(審計 §3.3 第 3 點、12 點之 5):`runSave` 之 `refetchRecent` 取 `Number.MAX_SAFE_INTEGER`(全部之月皆重取;全史已於同一請求取得,無額外請求).已存無而來源有之日補上:修 G1(中間之月被刪或損毀)、G2 類(整月或數日之暫缺).不提供 `refetchDays`、`refetchRecent`、`recheckMissing`(給了即拒,FNG-OPT-4).測試:S2、S4~S7.
-- **FNG-SAVE-2 修訂不覆寫**:同日而值或分類不同者保留已存值、記入 `revised`(含新舊值;每輪皆報;status `anomaly`;紀錄 `revised alternativeme report[fng] unit[月] days[n]`);唯本輪開始時之已存末日(`env.storedKeys('data')` 之最後一月經 `env.readStored` 取其末列;第一次取得全史後取,先於本輪任何寫入;不合格之檔不計,表頭損毀、遺失或端點改變而本體仍可作合併基準者亦然;其後之月另有 `bad` 或 `error` 之檔者末日不可知,該輪無可取代之日——否則月初時退至上月末日(=昨日)而放寬覆寫)**且不早於 UTC 昨日者**以新值取代並計入 `changed`(以 `opt.dayEnd` 限縮範圍時,末日只計範圍內之月).要改採新值者刪該月之兩檔後再存.測試:S13、S13b、S14、S14b、S14c、S14d、S27.
+- **FNG-SAVE-2 修訂不覆寫**:同日而值或分類不同者保留已存值、記入 `revised`(含新舊值;每輪皆報;status `anomaly`;紀錄 `revised alternativeme report[fng] unit[月] days[n]`);唯本輪開始時之已存末日(`env.storedKeys('data')` 之最後一月經 `env.readStored` 取其末列;第一次取得全史後取,先於本輪任何寫入;不合格之檔不計,表頭損毀、遺失或端點改變而本體仍可作合併基準者亦然;其後之月另有 `bad` 或 `error` 之檔者末日不可知,該輪無可取代之日——否則月初時退至上月末日(=昨日)而放寬覆寫)**且不早於 UTC 昨日者**以新值取代並計入 `changed`(以 `opt.dayEnd` 限縮範圍時,末日只計範圍內之月;昨日為 `addDay(今日, -1)`,其值為 `''`(今日無效或超出 0000~9999;經公開入口不可達)時無可取代之日).要改採新值者刪該月之兩檔後再存.測試:H4、H5、S13、S13b、S14、S14b、S14c、S14d、S14e、S27.
 - **FNG-SAVE-3 不合格只排除該日**(G3 類;審計 §3.3、12 點之 8):不合格之日(ROW-3)不寫入、已存之值保留(來源未再列出者記 `notInResponse`),記入 `invalid: [{ unit, date, code, n: 1 }]`,status `failed`,紀錄 `can not take alternativeme report[fng] unit[月] code[...] days[n]`;該月之其他日、其他月與新日照存(當月亦然);該月之列全不合格者該月 `{ kind: 'invalid', code, request }`(記入 `failed`,帶全史請求之序號).`opt.dayStart` 每次皆生效.不可定位之列:存檔時其餘照存、`invalid` 記 `{ unit: null, date: null, code: 'unlocatedRow', n }`、status `failed`;下載時不合格之日在區間內、或有不可定位之列者回 `undefined`.測試:S8、S8b、S8c、S9、S17、D6、D7.
 - **FNG-SAVE-4 不完整之回應不寫**(H1):FNG-RESP-1 之 `incomplete` 重試後失敗,一個檔都不寫、已存者不動.測試:S10、S11、D5.
 - **FNG-SAVE-5 不刪舊日**(G13):已存而來源未再列出之日保留,記入 `notInResponse`(底層).測試:S12.
@@ -72,7 +73,8 @@
 
 ## 改動範圍與測試
 
-- 本套件無瀏覽器 e2e 檔,亦無分層對照之必要:任何改動皆跑全部測試檔(`npm test`,1 分鐘內);相依(`w-dwdata-source`、`wsemi`)升版亦同,另重建 dist 並以 `npm pack` 於乾淨目錄驗匯出.
+- 本套件無瀏覽器 e2e 檔,亦無分層對照之必要:任何改動皆跑全部測試檔(`npm test`,1 分多鐘);相依(`w-dwdata-source`、`wsemi`)升版亦同,另重建 dist 並以 `npm pack` 於乾淨目錄驗匯出.
+- 乾淨目錄驗匯出之腳本取自身路徑用 `fileURLToPath(import.meta.url)`(本庫路徑含非 ASCII 字元;用 `new URL(...).pathname` 會得百分號編碼而寫到庫外).
 
 ## 鉤子之契約
 

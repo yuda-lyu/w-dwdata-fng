@@ -517,6 +517,26 @@ describe('api-fng', function() {
             assert.deepStrictEqual(await g.readFng(FD, NAME, { dayStart: TODAY, dayEnd: TODAY }), [{ date: TODAY, value: yv, classification: classOf(yv) }])
         })
 
+        it('S14e 末日之取代之界線於閏年之月初(UTC昨日為2024-02-29): 已存末日為昨日者以新值取代(changed); 已存末日為前日(2024-02-28)者保留舊值列revised', async function() {
+            st.respond = () => full({ to: '2024-02-29' })
+            await mk('2024-02-29T12:00:00Z').saveFng(NAME, opt())
+            st.respond = () => full({ to: '2024-02-28' })
+            await mk('2024-02-29T00:00:05Z').saveFng('stale', opt()) //當日之值尚未公布: 已存末日為2024-02-28
+            let v29 = (valueOf('2024-02-29') + 17) % 101
+            let v28 = (valueOf('2024-02-28') + 17) % 101
+            let g = mk('2024-03-01T03:00:00Z')
+            st.respond = () => full({ to: '2024-03-01', over: { '2024-02-29': v29 } })
+            let r = await g.saveFng(NAME, opt())
+            assert.deepStrictEqual(r.revised, [])
+            assert.deepStrictEqual(r.changed.map((v) => [v.unit, v.n]), [['2024-02', 1]])
+            assert.deepStrictEqual(await g.readFng(FD, NAME, { dayStart: '2024-02-29', dayEnd: '2024-02-29' }), [{ date: '2024-02-29', value: v29, classification: classOf(v29) }])
+            st.respond = () => full({ to: '2024-03-01', over: { '2024-02-28': v28 } })
+            let s = await quiet(() => g.saveFng('stale', opt()))
+            assert.deepStrictEqual(s.revised.map((v) => v.date), ['2024-02-28'])
+            assert.deepStrictEqual(s.changed, [])
+            assert.deepStrictEqual(await g.readFng(FD, 'stale', { dayStart: '2024-02-28', dayEnd: '2024-02-28' }), expectRows('2024-02-28', '2024-02-28'))
+        })
+
         it('S14b 新日與已存末日之修訂同時到來: 本輪開始時之已存末日仍以新值取代(不因本輪之新日而改判為修訂), 新日補上', async function() {
             let f = mk()
             await f.saveFng(NAME, opt())

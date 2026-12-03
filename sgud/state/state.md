@@ -4,8 +4,8 @@
 
 ## 版本與發布
 
-- `package.json` 之 version 1.0.1(發布由使用者之流程).依 `wsemi` ^1.9.94、`w-dwdata-source` ^1.0.2(Level 5).
-- 建置:`toolg/gDistRollup.mjs` 產 `dist/w-dwdata-fng.umd.js`(UMD;外部模組 path、fs、zlib、crypto;內嵌 w-dwdata-source 與 wsemi 之所用函數).
+- `package.json` 之 version 1.0.3(發布由使用者之流程).依 `wsemi` ^1.9.97、`w-dwdata-source` ^1.0.3(Level 5).
+- 建置:`toolg/gDistRollup.mjs` 產 `dist/w-dwdata-fng.umd.js`(UMD;外部模組 path、fs、zlib、crypto;內嵌 w-dwdata-source 與 wsemi 之所用函數).`dist` 已以 wsemi 1.9.97 重建;`docs/` 未重產(屬發布流程).
 
 ## 各功能
 
@@ -22,8 +22,9 @@
 | 下載、讀取、同步 | 完成 | FNG-DL-1、FNG-READ-1、FNG-SYNC-1 | `api-fng` D1~D7、R1、S25、Y1~Y5 |
 | 收拒(條號) | 完成 | FNG-OPT-1~6 | `api-fng` O1~O7 |
 | 紀錄(V20 ⑦) | 完成 | FNG-LOG-1 | `api-fng` L1 |
+| 日期之曆法運算用 wsemi(各月之列舉、UTC 昨日) | 完成 | FNG-G-5、FNG-UNIT-2、FNG-SAVE-2 | `unit-adapter` H3~H5;`api-fng` S14e |
 
-- 測試:`npm test` 3 檔 78 案(`unit-parseFng` 16、`unit-adapter` 2、`api-fng` 60).改用 w-dwdata-source 1.0.2 之驗證見 `exp/experience.md`〈2026-12-03 改用 w-dwdata-source 1.0.2〉.
+- 測試:`npm test` 3 檔 82 案(`unit-parseFng` 16、`unit-adapter` 5、`api-fng` 61).日期改用 wsemi 之驗證見 `exp/experience.md`〈2026-12-03 日期改用 wsemi〉.
 - 本套件無瀏覽器 e2e 檔;任何改動皆跑全部測試檔(全套約 1 分鐘內).
 - 連網核對(`test/tools/liveNetwork.mjs`,2026-12-03,底層 1.0.1 時):N1~N6 全數通過,4 個請求;改用 1.0.2 後未重跑(本輪不得連外).
 
