@@ -1752,9 +1752,9 @@ retryTimes、timeRetry、timeRetryMax、timeRequest、timeRequestGap、netFailTi
     <dd class="tag-description"><ul class="dummy"><li><p>建立本來源之鉤子(內部使用；每次呼叫入口建立一份，ctx為該次之收集處)：</p>
 <ul>
 <li>單位為UTC月(鍵'YYYY-MM'，分桶為年)；列單位之範圍為[max(from, 2018-02-01), min(to, UTC今日)]之各月(並記下ctx.today)。</li>
-<li>obtain：全史只請求一次(GET <endpoint>?limit=0&amp;format=json，只帶Accept)並存於env.cache(失敗亦快取)；成功者依可定位之列分月，各月之原列經splitRows逐日分流：不合格之日(值、分類、時刻、同日兩列)只排除該日並記入ctx.invalid，其餘照採(G3)；該月之列全不合格者該月失敗({ kind: 'invalid', code })。無該月之列者為empty。下載時(ctx.mode為'download')，不合格之日落在請求區間內、或有時刻無法解析之列者，該月失敗(不回傳部分)；存檔時不可定位之列計入ctx.unlocated(其餘之月照存)。</li>
-<li>classifyEmpty：已存有資料之月(含當月)與已過之月為'unconfirmed'(已存者由底層記入notInResponse、保留不刪；未存者寫記號並記入missing)，未存之當月為'transient'(月初00:00Z前後來源尚未公布)。</li>
-<li>checkStored：本體(該月之原列)經parseUnitBody；存檔之第一段(codes為Set，底層判斷略過與否時；先於任何obtain與mergeBodies)記下已存有資料之月於ctx.storedMonths、已存之末日於ctx.lastStored。</li>
+<li>obtain：全史只請求一次(GET <endpoint>?limit=0&amp;format=json，只帶Accept)並存於env.cache(失敗亦快取)；成功者依可定位之列分月，各月之原列經splitRows逐日分流：不合格之日(值、分類、時刻、同日兩列)只排除該日並記入ctx.invalid，其餘照採(G3)；該月之列全不合格者該月失敗({ kind: 'invalid', code, request })。無該月之列者為empty。下載時(ctx.mode為'download')，不合格之日落在請求區間內、或有時刻無法解析之列者，該月失敗(不回傳部分)；存檔時不可定位之列計入ctx.unlocated(其餘之月照存)。各月之結果帶回全史請求之取得時刻fetchedAt(快取之回應供多個月；一輪跨月結束時表頭不誤記為月後取得)，由全史判定之invalid帶其request。第一次取得全史後(先於本輪之任何寫入)由env.storedKeys與env.readStored取本輪開始時之已存末日，定可被取代之日於ctx.replaceable(末月之後另有不合格或無法讀取之檔者無可取代之日)。</li>
+<li>classifyEmpty：已有存檔之月(含當月；env.stored之state為'data'或'bad')與已過之月為'unconfirmed'(已存之資料由底層記入notInResponse、保留不刪；不合格之檔由底層列unrepaired；未存者寫記號並記入missing)，未存之當月為'transient'(月初00:00Z前後來源尚未公布)。</li>
+<li>checkStored：本體(該月之原列)經parseUnitBody；記號之本體須為空。</li>
 <li>mergeBodies：依日期鍵合併；新日補上；同日而值或分類不同者，唯本輪開始時之已存末日且不早於UTC昨日者(來源當日之值可能尚在更新)以新值取代並列入changed，其餘一律保留已存之值並記入ctx.revised(不靜默改寫歷史，原則3)。</li>
 <li>isOpen：當前之UTC月。</li>
 </ul></li></ul></dd>
@@ -1763,7 +1763,7 @@ retryTimes、timeRetry、timeRetryMax、timeRequest、timeRequestGap、netFailTi
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="adapter.mjs.html">adapter.mjs</a>, <a href="adapter.mjs.html#line31">line 31</a>
+        <a href="adapter.mjs.html">adapter.mjs</a>, <a href="adapter.mjs.html#line57">line 57</a>
     </li></ul></dd>
     
 
@@ -1852,7 +1852,7 @@ retryTimes、timeRetry、timeRetryMax、timeRequest、timeRequestGap、netFailTi
 
             
 
-            <td class="description last"><p>{ mode('save'、'download'或'read'), revised: [], invalid: [], unlocated: 0, lastStored: null, storedMonths: Set, today: null }</p></td>
+            <td class="description last"><p>{ mode('save'、'download'或'read'), revised: [], invalid: [], unlocated: 0, replaceable: undefined, today: null }</p></td>
         </tr>
 
     
@@ -2100,13 +2100,13 @@ retryTimes、timeRetry、timeRetryMax、timeRequest、timeRequestGap、netFailTi
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>讀取已存之恐慌與貪婪指數(saveFng之資料夾之各月)，不連網、不寫檔。各月之單位檔逐一核對(表頭之來源、月、大小、SHA-256與本體之逐列檢核)，任一不合格即reject 'invalid data file: must be a complete file written by the save function (save again to fetch it), report[fng] unit[&lt;月&gt;]'(處置：再存檔即補回；訊息不含路徑)。</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>讀取已存之恐慌與貪婪指數(saveFng之資料夾之各月)，不連網、不寫檔。各月之單位檔逐一核對(表頭之來源、月、大小、SHA-256與本體之逐列檢核)，任一不合格(含只有本體而無表頭之月，不靜默少列)即reject 'invalid data file: must be a complete file written by the save function (save again to fetch it), report[fng] unit[&lt;月&gt;]'(處置：再存檔即補回；來源已無該月之列者見saveFng之不合格檔之處置；訊息不含路徑)。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="fng.mjs.html">fng.mjs</a>, <a href="fng.mjs.html#line242">line 242</a>
+        <a href="fng.mjs.html">fng.mjs</a>, <a href="fng.mjs.html#line243">line 243</a>
     </li></ul></dd>
     
 
@@ -2460,7 +2460,8 @@ let rows = await WDwdataFng().readFng('./data', 'alternative', { dayStart: '2018
 <li>同日而值或分類與已存者不同時，<strong>保留已存之值</strong>並列於revised(含舊值與新值；不靜默改寫歷史)，唯本輪開始時之已存末日且不早於UTC昨日者(來源當日之值可能尚在更新)以來源之新值取代並計入changed；要改採來源之新值者，刪除該月之單位檔後再存檔即以來源為準；</li>
 <li>已存而來源未再列出之日保留(不刪)，該月記入notInResponse(當月亦然)；</li>
 <li>不合格之日(值、分類、時刻、同日兩列)只排除該日(不寫入、已存之值保留)，記入invalid且status為'failed'，該月之其他日與其他月照存；該月之列全不合格者該月失敗(記入failed)；有時刻無法解析之列者，其餘照存，status為'failed'並記入invalid；</li>
-<li>回應不完整(可定位之最早日不為2018-02-01)、metadata.error非null、name不符者皆不寫。
+<li>回應不完整(可定位之最早日不為2018-02-01)、metadata.error非null、name不符者皆不寫；</li>
+<li>已存之單位檔不合格(壞檔、只有本體等)者：本體仍可解析即為依鍵合併之基準(回應有該月之列即重建；無則本體保留、記入notInResponse，表頭不修)；本體無從作基準(解不開、內容不合)而回應無該月之列者，原檔原樣保留(不寫記號)，記入failed且kind為'unrepaired'。確認可棄者刪除該月之兩檔後再存檔即重建(來源仍無該月者：已過之月寫記號、當月計入nPending)。本輪開始時之已存末日只計合格之已存資料，其後之月另有不合格或無法讀取之檔者該輪不取代任何日。
 存於'<fdData>/<name>/alternativeme/fng/<YYYY>/'，各月為'YYYY-MM.body.gz'(該月之來源原列：value、value_classification、timestamp，依日期遞增之JSON，gzip)與'YYYY-MM.head.json'(表頭：端點、取得時刻、大小、SHA-256)；內容不變者不重寫。同一行程內同一資料夾之存檔依序執行；不同行程同時寫同一資料夾不受保護(請只由一個行程寫入)。</li>
 </ul></li></ul></dd>
     
@@ -2832,7 +2833,7 @@ console.log(r.status, r.added.reduce((a, v) => a + v.n, 0))
 
         
 <div class="param-desc">
-    <p>resolve回傳w-dwdata-source之結果物件加上revised與invalid：{ status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable, revised, invalid }。status依序為'failed'(有失敗之月、不採之日或不可定位之列)、'anomaly'(無失敗而有notInResponse或revised)、'saved'(有寫檔)、'upToDate'；first、last為本次寫入之最早與最晚之月；added、changed為 <a href="n%E7%82%BA%E6%97%A5%E6%95%B8">{ source, report, unit, n }</a>；failed為 [{ source, report, unit, kind, httpStatus, attempts }]；missing為來源無資料之已過之月 [{ dataset, unit }]；revised為 [{ date, old: { value, classification }, new: { value, classification } }]；invalid為 <a href="code%E7%82%BA'invalidRow'%E3%80%81'duplicateDate'(%E8%A9%B2%E6%97%A5%E4%B9%8B%E5%88%97%E7%9A%86%E4%B8%8D%E6%8E%A1)%E6%88%96'unlocatedRow'%EF%BC%9B%E5%89%8D%E4%BA%8C%E8%80%85%E7%82%BA%E4%B8%8D%E6%8E%A1%E4%B9%8B%E6%97%A5%E3%80%81n%E7%82%BA1%EF%BC%8C%E5%BE%8C%E8%80%85unit%E8%88%87date%E7%82%BAnull%E3%80%81n%E7%82%BA%E5%88%97%E6%95%B8">{ unit, date, code, n }</a>；fd(含資料名稱之路徑)與haltedKeys(主機)為結構欄位，勿整份印入紀錄。name、opt之無效者於任何連網、建夾、寫檔前reject</p>
+    <p>resolve回傳w-dwdata-source之結果物件加上revised與invalid：{ status, stopped, kind, httpStatus, attempts, halted, haltedKeys, haltedSources, datasets, fd, nSaved, nMarked, nSkipped, nUnchanged, nPending, first, last, added, changed, failed, missing, shrunk, notInResponse, unavailable, revised, invalid }。status依序為'failed'(有失敗之月、不採之日或不可定位之列)、'anomaly'(無失敗而有notInResponse或revised)、'saved'(有寫檔)、'upToDate'；first、last為本次寫入之最早與最晚之月；added、changed為 <a href="n%E7%82%BA%E6%97%A5%E6%95%B8">{ source, report, unit, n }</a>；failed為 <a href="kind%E7%82%BA%E8%AB%8B%E6%B1%82%E4%B9%8B%E5%88%86%E9%A1%9E%E3%80%81'invalid'(%E8%A9%B2%E6%9C%88%E4%B9%8B%E5%88%97%E5%85%A8%E4%B8%8D%E5%90%88%E6%A0%BC)%E3%80%81'unrepaired'(%E4%B8%8D%E5%90%88%E6%A0%BC%E4%B9%8B%E5%B7%B2%E5%AD%98%E6%AA%94%E7%84%A1%E5%BE%9E%E9%87%8D%E5%BB%BA)%E3%80%81'saveError'%E7%AD%89%EF%BC%9Brequest%E7%82%BA%E6%89%80%E5%B1%AC%E4%B9%8B%E8%AB%8B%E6%B1%82%E6%96%BC%E6%9C%AC%E6%AC%A1%E5%91%BC%E5%8F%AB%E5%85%A7%E4%B9%8B%E5%BA%8F%E8%99%9F%EF%BC%8C%E5%85%A8%E5%8F%B2%E8%AB%8B%E6%B1%82%E5%A4%B1%E6%95%97%E6%88%96%E7%94%B1%E5%85%A8%E5%8F%B2%E5%88%A4%E5%AE%9A%E4%B8%8D%E5%90%88%E6%A0%BC%E4%B9%8B%E5%90%84%E6%9C%88%E5%90%8C%E8%99%9F%EF%BC%8C%E9%9D%9E%E8%AB%8B%E6%B1%82%E4%B9%8B%E5%A4%B1%E6%95%97%E7%82%BAnull">{ source, report, unit, kind, httpStatus, attempts, request }</a>；missing為來源無資料之已過之月 [{ dataset, unit }]；revised為 [{ date, old: { value, classification }, new: { value, classification } }]；invalid為 <a href="code%E7%82%BA'invalidRow'%E3%80%81'duplicateDate'(%E8%A9%B2%E6%97%A5%E4%B9%8B%E5%88%97%E7%9A%86%E4%B8%8D%E6%8E%A1)%E6%88%96'unlocatedRow'%EF%BC%9B%E5%89%8D%E4%BA%8C%E8%80%85%E7%82%BA%E4%B8%8D%E6%8E%A1%E4%B9%8B%E6%97%A5%E3%80%81n%E7%82%BA1%EF%BC%8C%E5%BE%8C%E8%80%85unit%E8%88%87date%E7%82%BAnull%E3%80%81n%E7%82%BA%E5%88%97%E6%95%B8">{ unit, date, code, n }</a>；fd(含資料名稱之路徑)與haltedKeys(主機)為結構欄位，勿整份印入紀錄。name、opt之無效者於任何連網、建夾、寫檔前reject</p>
 </div>
 
 
@@ -3216,7 +3217,7 @@ console.log(r.status, r.added.reduce((a, v) => a + v.n, 0))
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="fng.mjs.html">fng.mjs</a>, <a href="fng.mjs.html#line275">line 275</a>
+        <a href="fng.mjs.html">fng.mjs</a>, <a href="fng.mjs.html#line276">line 276</a>
     </li></ul></dd>
     
 
@@ -3547,7 +3548,7 @@ s.stop()</code></pre>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 03:00:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 03 2026 12:07:00 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
