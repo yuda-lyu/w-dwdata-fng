@@ -8,8 +8,24 @@ A download tool for the Crypto Fear & Greed Index (alternative.me): daily values
 [![npm download](https://img.shields.io/npm/dm/w-dwdata-fng.svg)](https://npmjs.org/package/w-dwdata-fng) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-dwdata-fng.svg)](https://www.jsdelivr.com/package/npm/w-dwdata-fng)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-dwdata-fng/global.html).
+## 定位
+加密貨幣恐慌與貪婪指數之下載、落檔與續抓工具
+
+## 何時用 / 不適用
+- 適用:下載 alternative.me 之加密貨幣恐慌與貪婪指數(Crypto Fear & Greed Index)每日值(`downloadFng`).
+- 適用:把全史存於本機並定時更新(`saveFng`、`syncFng`、`readFng`):已存缺漏之日於下次存檔補回,來源改動舊日之值時保留已存值並回報.
+- 不適用:盤中或分鐘級之情緒資料;來源每日一值.
+- 不適用:各幣種個別之指數;來源之指數以比特幣為主.
+- 不適用:幣價 K 線等行情,請用 `w-dwdata-binance`.
+
+## API 一覽
+<!-- wpt:api:start files=WDwdataFng.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WDwdataFng |  | 建立恐慌與貪婪指數(Crypto Fear & Greed Index；alternative.me)之下載、存檔、同步與讀取之函數(建於w-dwdata-source之單位迴圈)。 |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -53,6 +69,46 @@ async function test() {
 
 }
 test()
+```
+
+## 用法
+以本機假伺服器代替來源(經 `opt.endpoint`),離線可跑;實際使用時不給 `endpoint`,即向 alternative.me 請求(需連網).執行後於工作目錄產生 `./data`.
+
+```alias
+import http from 'http'
+import WDwdataFng from 'w-dwdata-fng/src/WDwdataFng.mjs'
+
+//假伺服器回2018年2月1日至3日(來源之回應格式, 由新到舊)
+let body = {
+    name: 'Fear and Greed Index',
+    data: [
+        { value: '40', value_classification: 'Fear', timestamp: '1517616000' },
+        { value: '15', value_classification: 'Extreme Fear', timestamp: '1517529600' },
+        { value: '30', value_classification: 'Fear', timestamp: '1517443200' },
+    ],
+    metadata: { error: null },
+}
+let srv = http.createServer((req, res) => res.end(JSON.stringify(body)))
+await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve))
+let endpoint = `http://127.0.0.1:${srv.address().port}/fng/`
+
+let wdd = WDwdataFng()
+
+//下載期間之各列
+console.log(await wdd.downloadFng('2018-02-01', '2018-02-02', { endpoint }))
+// => [
+// =>   { date: '2018-02-01', value: 30, classification: 'Fear' },
+// =>   { date: '2018-02-02', value: 15, classification: 'Extreme Fear' }
+// => ]
+
+//存檔(每UTC月一個單位; 此例只處理2018年2月)後讀回
+let r = await wdd.saveFng('alternative', { endpoint, fdData: './data', dayEnd: '2018-02-28' })
+console.log(r.status, r.nSaved)
+// => saved 1
+console.log(await wdd.readFng('./data', 'alternative', { dayStart: '2018-02-03' }))
+// => [ { date: '2018-02-03', value: 40, classification: 'Fear' } ]
+
+srv.close()
 ```
 
 ## Data source
@@ -173,3 +229,6 @@ alternative.me 之公開 API(不需金鑰),`GET https://api.alternative.me/fng/`
 - 每次存檔與下載皆取全史(約 300 KB),無「只取最新」之模式。
 - 公布之確切時刻未實測(見〈Timing and alignment〉)。
 - 來源之指數以比特幣為主(其頁面說明),不是各幣種之指數。
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-dwdata-fng/global.html).

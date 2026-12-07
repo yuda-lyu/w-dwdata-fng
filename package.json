@@ -1,13 +1,14 @@
 {
   "name": "w-dwdata-fng",
-  "version": "1.0.7",
+  "version": "1.0.8",
+  "description": "加密貨幣恐慌與貪婪指數之下載、落檔與續抓工具",
   "main": "dist/w-dwdata-fng.umd.js",
   "dependencies": {
-    "w-dwdata-source": "^1.0.8",
-    "wsemi": "^1.9.106"
+    "w-dwdata-source": "^1.0.9",
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36"
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -23,7 +24,17 @@
     "download",
     "data",
     "fng",
-    "nodejs"
+    "nodejs",
+    "fear-and-greed-index",
+    "恐慌與貪婪指數",
+    "恐懼貪婪指數",
+    "sentiment",
+    "市場情緒",
+    "crypto",
+    "加密貨幣",
+    "bitcoin",
+    "比特幣",
+    "alternative.me"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"
